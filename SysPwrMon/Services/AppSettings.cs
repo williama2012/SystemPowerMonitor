@@ -1,13 +1,15 @@
 namespace SysPwrMon.Services;
 
 /// Persisted application settings — the three MongoDB connection values,
-/// the minimize-to-tray behavior toggle, and the window bounds saved on
-/// the last close. The MongoDB strings are nullable (absent = "not
+/// the minimize-to-tray behavior toggle, the window bounds saved on
+/// the last close, and the energy rate tiers the history page uses for
+/// cost display. The MongoDB strings are nullable (absent = "not
 /// configured", we never invent a default for them); MinimizeToTray
 /// defaults false so a fresh/absent key reads as "off" rather than a
 /// fabricated state. WindowBounds is null until the first close —
-/// "no saved layout yet" is a state, not corruption.
-public sealed record AppSettings(string? MongoUri, string? DatabaseName, string? CollectionName, bool MinimizeToTray = false, WindowBounds? WindowBounds = null)
+/// "no saved layout yet" is a state, not corruption. EnergyRateJson is
+/// null until rates are saved; the history page hides cost until then.
+public sealed record AppSettings(string? MongoUri, string? DatabaseName, string? CollectionName, bool MinimizeToTray = false, WindowBounds? WindowBounds = null, string? EnergyRateJson = null)
 {
     /// <summary>All three present, non-whitespace — the sink can use them.</summary>
     public bool IsComplete =>

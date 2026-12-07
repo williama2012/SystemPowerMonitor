@@ -16,6 +16,10 @@ public sealed class RegistrySettingsStore : ISettingsStore
     private const string CollectionValueName = "CollectionName";
     private const string MinimizeToTrayValueName = "MinimizeToTray";
     private const string WindowBoundsValueName = "WindowBounds";
+    // The history page's time-of-day rate tiers, serialized as JSON.
+    // One blob (not one key per tier) so adding/removing tiers can't
+    // leak stale per-tier keys the way a list of values would.
+    private const string EnergyRateValueName = "EnergyRateJson";
 
     public AppSettings Load()
     {
@@ -29,7 +33,8 @@ public sealed class RegistrySettingsStore : ISettingsStore
                 Read(key, DatabaseValueName),
                 Read(key, CollectionValueName),
                 ReadBool(key, MinimizeToTrayValueName),
-                ReadBounds(key, WindowBoundsValueName));
+                ReadBounds(key, WindowBoundsValueName),
+                Read(key, EnergyRateValueName));
     }
 
     public void Save(AppSettings settings)
@@ -38,6 +43,7 @@ public sealed class RegistrySettingsStore : ISettingsStore
         Write(key, UriValueName, settings.MongoUri);
         Write(key, DatabaseValueName, settings.DatabaseName);
         Write(key, CollectionValueName, settings.CollectionName);
+        Write(key, EnergyRateValueName, settings.EnergyRateJson);
         WriteBool(key, MinimizeToTrayValueName, settings.MinimizeToTray);
         WriteBounds(key, WindowBoundsValueName, settings.WindowBounds);
     }

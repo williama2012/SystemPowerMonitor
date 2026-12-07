@@ -72,6 +72,14 @@
     <PackageReference Include="MongoDB.Bson" Version="3.14.0" />
     <PackageReference Include="MongoDB.Driver" Version="3.14.0" />
     <PackageReference Include="H.NotifyIcon.WinUI" Version="2.4.1" />
+    <!--
+      ScottPlot 5 line plotting. Pinned to 5.1.59 (the version in the local
+      restore cache) — the WinUI control surface (WinUIPlot) and the Plot
+      configuration API are version-sensitive, so re-verify the API surface
+      against the on-disk assembly before relying on a member.
+    -->
+    <PackageReference Include="ScottPlot" Version="5.1.59" />
+    <PackageReference Include="ScottPlot.WinUI" Version="5.1.59" />
   </ItemGroup>
   <ItemGroup>
     <None Update="Assets\AppIcon.ico">
