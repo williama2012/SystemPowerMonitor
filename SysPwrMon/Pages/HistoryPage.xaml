@@ -25,21 +25,16 @@
 
             <TextBlock x:Name="StatusTextBlock" Style="{StaticResource BodyTextBlockStyle}" Text="" />
 
-            <!-- Date range filter: type a range and press Load. While
-                 "Continuously autoscale" is on, panning/zooming the plot
-                 writes the current view back to these boxes. -->
+            <!-- Date range filter: picking a date loads the range
+                 immediately (the Load button re-runs the same load).
+                 While "Continuously autoscale" is on, panning/zooming
+                 writes the current view's dates back to the pickers
+                 (guarded so the sync never re-triggers a load). -->
             <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Date range" />
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBox
-                    x:Name="StartBox"
-                    Width="170"
-                    PlaceholderText="Start — MMM dd, yyyy HH:mm"
-                    VerticalAlignment="Center" />
-                <TextBox
-                    x:Name="EndBox"
-                    Width="170"
-                    PlaceholderText="End — MMM dd, yyyy HH:mm"
-                    VerticalAlignment="Center" />
+                <DatePicker x:Name="StartPicker" Width="300" VerticalAlignment="Center" />
+                <TextBlock Style="{StaticResource BodyTextBlockStyle}" Text="to" VerticalAlignment="Center" />
+                <DatePicker x:Name="EndPicker" Width="300" VerticalAlignment="Center" />
                 <Button
                     x:Name="LoadButton"
                     Content="Load"
@@ -49,7 +44,7 @@
                     x:Name="AutoscaleCheckBox"
                     Checked="OnAutoscaleToggled"
                     Content="Continuously autoscale"
-                    IsChecked="True"
+                    IsChecked="False"
                     Unchecked="OnAutoscaleToggled"
                     VerticalAlignment="Center" />
             </StackPanel>

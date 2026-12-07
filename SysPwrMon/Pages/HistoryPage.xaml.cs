@@ -66,16 +66,22 @@ public sealed partial class HistoryPage : Page
     private double _lastSelectionLeft = double.NegativeInfinity;
     private double _lastSelectionRight = double.NegativeInfinity;
 
-    // Last values written back to the range boxes (autoscale mode):
-    // setting Text on a render where the view didn't move would just
-    // needlessly dirty the boxes.
+    // Last values written back to the range pickers (autoscale mode):
+    // setting SelectedDate on a render where the view didn't move would
+    // just needlessly dirty the pickers.
     private DateTime _lastSyncedStart = DateTime.MinValue;
     private DateTime _lastSyncedEnd = DateTime.MinValue;
 
-    // WinUI's TextBox has no IsFocused property — track it via events
-    // so the autoscale sync never stomp on a value mid-typing.
-    private bool _startBoxFocused;
-    private bool _endBoxFocused;
+    // WinUI's DatePicker has no IsFocused property either — track it via
+    // events so the autoscale sync never stomps a date the user is
+    // mid-picking.
+    private bool _startPickerFocused;
+    private bool _endPickerFocused;
+
+    // Guards programmatic SelectedDate writes (OnNavigatedTo, autoscale
+    // sync): SelectedDateChanged would otherwise auto-load on every
+    // render-synced view update while "Continuously autoscale" is on.
+    private bool _pickerLoadSuppressed;
 
     // Set at the END of the constructor: XAML events fire mid-
     // InitializeComponent — the checkbox's IsChecked="True" fires
@@ -92,10 +98,17 @@ public sealed partial class HistoryPage : Page
 
         _store = sysPwrMonApp.SettingsStore;
 
-        StartBox.GotFocus += (s, e) => _startBoxFocused = true;
-        StartBox.LostFocus += (s, e) => _startBoxFocused = false;
-        EndBox.GotFocus += (s, e) => _endBoxFocused = true;
-        EndBox.LostFocus += (s, e) => _endBoxFocused = false;
+        StartPicker.GotFocus += (s, e) => _startPickerFocused = true;
+        StartPicker.LostFocus += (s, e) => _startPickerFocused = false;
+        EndPicker.GotFocus += (s, e) => _endPickerFocused = true;
+        EndPicker.LostFocus += (s, e) => _endPickerFocused = false;
+
+        // Picking a date loads immediately — the Load button stays as the
+        // explicit re-run/default path. (WinAppSDK 2.7.0's DatePicker has no
+        // SelectionChanged — compiler-verified; SelectedDateChanged is the
+        // real event.)
+        StartPicker.SelectedDateChanged += OnPickerSelectionChanged;
+        EndPicker.SelectedDateChanged += OnPickerSelectionChanged;
 
         // Wire the plot once: the control creates its own Plot instance;
         // the property is read-only, so there is nothing to guard.
@@ -103,6 +116,12 @@ public sealed partial class HistoryPage : Page
         plot.Axes.DateTimeTicksBottom();
         plot.Axes.ContinuouslyAutoscale = AutoscaleCheckBox.IsChecked == true;
         plot.RenderManager.RenderFinished += OnRenderFinished;
+
+        // The plot owns the mouse wheel (wheel = zoom): mark the event
+        // handled so it doesn't bubble to the page's ScrollViewer and
+        // scroll the page mid-zoom. WinUIPlot processes the wheel itself
+        // but leaves Handled false, so without this both happen at once.
+        PlotControl.PointerWheelChanged += (_, e) => e.Handled = true;
 
         _pageReady = true;
     }
@@ -122,24 +141,50 @@ public sealed partial class HistoryPage : Page
             return;
         }
 
-        // Explicitly-named input boxes (not pickers): this WinUI SDK line
-        // has no DateTimePicker in the main assembly, and the requirement
-        // is manual range entry anyway. Parsing is format-tolerant.
+        // DatePickers are date-only, so the range unit is the day: the
+        // loaded window spans from 00:00:00.00 on the start day through
+        // 23:59:59.999 on the end day.
         var now = DateTime.Now;
         var start = now - DefaultWindow;
-        StartBox.Text = FormatRangeText(start);
-        EndBox.Text = FormatRangeText(now);
+        _pickerLoadSuppressed = true;
+        StartPicker.SelectedDate = start.Date;
+        EndPicker.SelectedDate = now.Date;
+        _pickerLoadSuppressed = false;
         _lastSyncedStart = DateTime.MinValue;
         _lastSyncedEnd = DateTime.MinValue;
-        _ = LoadRangeAsync(start, now);
+        _ = LoadRangeAsync(start.Date, FullEndOfDay(now));
     }
 
     private async void OnLoadClicked(object sender, RoutedEventArgs e)
     {
-        var now = DateTime.Now;
-        var start = ParseRange(StartBox.Text, now - DefaultWindow);
-        var end = ParseRange(EndBox.Text, now);
+        var (start, end) = ResolvedRange();
         await LoadRangeAsync(start, end);
+    }
+
+    // Requirement: picking a date should load it — no separate Load click.
+    // SelectedDateChanged also fires for programmatic SelectedDate writes
+    // (OnNavigatedTo, autoscale sync), so the guard suppresses those; a
+    // load already in flight (LoadButton disabled) is skipped so quick
+    // double-picks don't stack two Mongo queries on one plot. The args are
+    // unused — we read SelectedDate directly — so the handler takes object
+    // to stay independent of the args type's exact name.
+    private void OnPickerSelectionChanged(object sender, object e)
+    {
+        if (_pickerLoadSuppressed || LoadButton.IsEnabled == false)
+            return;
+
+        var (start, end) = ResolvedRange();
+        _ = LoadRangeAsync(start, end);
+    }
+
+    // The (start, end) window the pickers currently describe — one
+    // source for both the Load button and selection changes.
+    private (DateTime start, DateTime end) ResolvedRange()
+    {
+        var now = DateTime.Now;
+        var start = StartPicker.SelectedDate?.Date ?? (now - DefaultWindow).Date;
+        var end = EndPicker.SelectedDate?.Date ?? now.Date;
+        return (start, FullEndOfDay(end));
     }
 
     private void OnAutoscaleToggled(object sender, RoutedEventArgs e)
@@ -170,7 +215,7 @@ public sealed partial class HistoryPage : Page
         }
 
         LoadButton.IsEnabled = false;
-        StatusTextBlock.Text = $"Loading from MongoDB… {startLocal:MMM dd, HH:mm} → {endLocal:MMM dd, HH:mm}";
+        StatusTextBlock.Text = $"Loading from MongoDB… {startLocal:MMM dd, yyyy} → {endLocal:MMM dd, yyyy}";
 
         var (xs, ys, error) = await Task.Run(() =>
             QueryRange(settings, startLocal.ToUniversalTime(), endLocal.ToUniversalTime()));
@@ -186,7 +231,7 @@ public sealed partial class HistoryPage : Page
 
         if (xs.Length == 0)
         {
-            StatusTextBlock.Text = $"No samples between {startLocal:MMM dd, HH:mm} and {endLocal:HH:mm}.";
+            StatusTextBlock.Text = $"No samples between {startLocal:MMM dd, yyyy} and {endLocal:MMM dd, yyyy}.";
             ClearPlot();
             return;
         }
@@ -352,13 +397,13 @@ public sealed partial class HistoryPage : Page
     }
 
     // Requirement: the date-range filter auto-updates from the current
-    // view while "Continuously autoscale" is on. Never stomp a value the
-    // user is typing, and never write an identical value.
+    // view while "Continuously autoscale" is on. Never stomp a date the
+    // user is mid-picking, and never write an identical value.
     private void MaybeSyncPickers(double left, double right)
     {
         if (AutoscaleCheckBox.IsChecked != true)
             return;
-        if (_startBoxFocused || _endBoxFocused)
+        if (_startPickerFocused || _endPickerFocused)
             return;
 
         var start = DateTime.FromOADate(left);
@@ -368,39 +413,19 @@ public sealed partial class HistoryPage : Page
 
         _lastSyncedStart = start;
         _lastSyncedEnd = end;
-        StartBox.Text = FormatRangeText(start);
-        EndBox.Text = FormatRangeText(end);
+        _pickerLoadSuppressed = true;
+        StartPicker.SelectedDate = start.Date;
+        EndPicker.SelectedDate = end.Date;
+        _pickerLoadSuppressed = false;
     }
 
-    // --- range-box parse/format ---------------------------------------
+    // --- range-picker helpers -----------------------------------------
 
-    private static string FormatRangeText(DateTime dt)
-        => dt.ToString("MMM dd, yyyy HH:mm", CultureInfo.InvariantCulture);
-
-    // Format-tolerant: the canonical format first, then common variants,
-    // then the framework's culture parse as a last resort; anything
-    // unparseable falls back (the page must stay usable with a default
-    // window, not fail on a typo).
-    private static DateTime ParseRange(string text, DateTime fallback)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-            return fallback;
-
-        var formats = new[]
-        {
-            "MMM dd, yyyy HH:mm",
-            "yyyy-MM-dd HH:mm",
-            "yyyy-MM-ddTHH:mm",
-            "MM/dd/yyyy HH:mm",
-            "M/d/yyyy h:mm tt"
-        };
-        if (DateTime.TryParseExact(text.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
-            return dt;
-
-        return DateTime.TryParse(text.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.None, out dt)
-            ? dt
-            : fallback;
-    }
+    // A picked date covers that entire local day (00:00:00.00 →
+    // 23:59:59.999) — the DatePicker has no time component, so the day
+    // is the unit of the range.
+    private static DateTime FullEndOfDay(DateTime day)
+        => day.Date.AddDays(1).AddTicks(-1);
 
     private void UpdateHeader(double viewLeft, double viewRight, double selLeft, double selRight)
     {
