@@ -1,14 +1,15 @@
 # SystemPowerMonitor
 
-A WinUI 3 desktop app that **displays and logs CPU and GPU load and power consumption** in real time. It samples the hardware at 1 Hz, renders a live CPU panel plus one panel per GPU, and can stream every sample into a MongoDB collection — **including while the window is minimized**.
+A WinUI 3 desktop app that **displays and logs CPU and GPU load and power consumption** in real time. It samples the hardware at 1 Hz, renders a live CPU panel plus one panel per GPU, and can stream every sample into a MongoDB collection — **including while the window is minimized**. A **History** page then replays that logged power as an interactive time series with visible-range and selection statistics, energy, and cost analysis.
 
-Built on **.NET 10** and **WinUI 3** (Windows App SDK); the CPU comes from [**LibreHardwareMonitorLib**](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 0.9.6, and the GPUs from **NVML directly** (P/Invoke into `nvml.dll` — the same backend `nvidia-smi` uses), with LibreHardwareMonitor as the fallback.
+Built on **.NET 10** and **WinUI 3** (Windows App SDK); the CPU comes from [**LibreHardwareMonitorLib**](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 0.9.6, and the GPUs from **NVML directly** (P/Invoke into `nvml.dll` — the same backend `nvidia-smi` uses), with LibreHardwareMonitor as the fallback. The History page renders with [**ScottPlot 5**](https://github.com/ScottPlot/ScottPlot) (pinned 5.1.59).
 
 ## Features
 
 - **CPU** — package power (Intel **RAPL**) + total load, via LibreHardwareMonitor.
 - **Multi-GPU** — per-GPU core load, board (package) power, and VRAM usage, read **directly from NVML** (`nvml.dll` — the same backend `nvidia-smi` uses, so values match it); **LibreHardwareMonitor** is the fallback (non-NVIDIA hardware or no NVIDIA driver), including its D3D dedicated-memory VRAM fallback. Scales to any number of GPUs (verified on a dual-GeForce box: RTX 4080 SUPER + RTX 2080 SUPER).
 - **Live UI** — a CPU panel and one panel per GPU, refreshed at 1 Hz.
+- **History page** — an interactive ScottPlot time series of the logged `total_power` from the configured MongoDB collection: defaults to the last **72 hours**, offers ScottPlot's **Continuously Autoscale**, and a **date-range filter** that tracks the view while autoscaling is on and can be typed in manually. A details section above the graph reports the visible range (total watts/kW + energy in Wh/kWh); a draggable, edge-resizable **selection band** (amber grips) reports its own watts/kWh + cost in the header. A **rate-tier editor** lets you define flexible time-of-day $/kWh prices — one flat `00:00–24:00` tier works just as well as off-peak/peak bands (tiers may wrap midnight) — and the cost appears in the header for both the visible range and the current selection. If the DB is not configured or unreachable, the page says so plainly instead of failing.
 - **Optional MongoDB logging** — every sample written as a flat document; logging keeps running **while the window is minimized**.
 - **Minimize to tray** — optional (Settings): minimizing tucks the window entirely into the system tray (no taskbar button); left-click or the menu restores, and Exit quits — sampling and logging keep ticking either way.
 - **Window layout** — the window's position and size are saved on close and restored on launch (first run opens at the default layout).
@@ -20,7 +21,7 @@ Built on **.NET 10** and **WinUI 3** (Windows App SDK); the CPU comes from [**Li
 - **Windows 10 (1809 / build 17763) or Windows 11**, x64 (RID `win-x64`).
 - **.NET 10 SDK** — the project targets `net10.0-windows10.0.26100.0`.
 - **Administrator rights** — CPU package power (RAPL) is read through the **PawnIO** kernel driver, whose device node is admin-only. Without elevation the RAPL power sensors read **0** (LibreHardwareMonitor does *not* throw — it just returns zeroed MSRs). This is the one non-optional requirement.
-- A **MongoDB** instance — only if you want logging; display-only needs nothing.
+- A **MongoDB** instance — if you want logging **or** the History page (it reads the configured collection); display-only needs nothing.
 
 > **Why the app runs unpackaged + elevated.** It is deliberately built **unpacked** (`WindowsPackageType=None`) and grants itself `requireAdministrator` through the Win32 `app.manifest`. A packaged/Store app **cannot** request elevation — the OS vetoes it with *"The request is not supported."* — so a local, admin-only monitor runs as a loose EXE. See the csproj comment block for the full rationale.
 
@@ -50,8 +51,9 @@ Settings live in the Windows registry under **`HKCU\Software\BigDesignSolutions\
 | Collection name  | `CollectionName` | the collection logs are written to                               |
 | Minimize to tray | `MinimizeToTray` | `DWORD` 1/0 — absent reads as "off"; the Settings-page checkbox  |
 | Window bounds    | `WindowBounds`   | an `x,y,w,h` string — saved on close, restored on launch; not user-edited |
+| Energy rates       | `EnergyRateJson` | the History page's time-of-day rate tiers — a JSON array of `{StartHour, EndHour, PricePerKwh}` (local time); absent reads as "no rates", so cost is simply not displayed |
 
-The three Mongo values are edited on the **Settings** page, and all three must be present for logging to activate; leave any blank to turn logging off (the app still displays). There is no config file and no in-app default — an absent value is meaningful ("not configured"), and the registry values are never invented. The tray toggle follows the same policy (absent reads "off"); the window bounds are written by the app on close, not edited by hand.
+The three Mongo values are edited on the **Settings** page, and all three must be present for logging to activate; leave any blank to turn logging off (the app still displays). There is no config file and no in-app default — an absent value is meaningful ("not configured"), and the registry values are never invented. The tray toggle follows the same policy (absent reads "off"); the window bounds are written by the app on close, not edited by hand. The energy rate tiers are edited on the **History** page itself and follow the same absent-means-off policy: an empty tier list means "no cost shown", not a $0 price.
 
 ## MongoDB Document
 
@@ -84,7 +86,7 @@ Hexagonal / clean layout — no business logic in the XAML, every boundary behin
 
 ```
 Models/        immutable DTOs + the Mongo document types (the contract)
-Pages/         WinUI XAML: Home (live panels), Settings, About
+Pages/         WinUI XAML: Home (live panels), History (Mongo plot), Settings, About
 Services/      the boundaries, each behind an interface:
                ITelemetrySource   -> LibreHardwareMonitorSource (1 Hz sampling)
                IPowerSink         -> MongoPowerSink (channel + writer task)
@@ -105,12 +107,15 @@ flowchart LR
   SINK --> WR[writer task<br/>InsertOne] --> MG[[(MongoDB)]]
   SVC -.->|SnapshotUpdated| UI[Home<br/>UI thread]
   UI -.->|copy sample to INPC models| BIND[CpuTelemetry / GpuTelemetry]
+  HIS[History page<br/>reads the collection] -.->|off-thread find (capped)| MG
 ```
 
 - **Two-phase source** — `ITelemetrySource.Refresh()` asks the hardware to recompute its sensor cache; `Read()` copies the values into a fresh immutable `TelemetrySample`. The split exists because WinUI 3 marshals `INotifyPropertyChanged` through WinRT, so only the **UI thread** may mutate the bindable models. NVML reads are live (no per-tick refresh); `Refresh()` re-runs only the LHM tree — CPU always, GPUs only in fallback mode.
 - **Plain data crosses threads** — the sampling thread only ever produces immutable DTOs; the UI thread copies them into INPC-bound models via `DispatcherQueue.TryEnqueue`.
 - **Logging never blocks sampling** — `MongoPowerSink` is an unbounded channel + one writer task. Sampling enqueues (non-blocking); a slow/offline Mongo makes the queue grow (a log never drops an entry) rather than stall the 1 Hz tick. A bad *config* fails fast (deactivates + raises `WriteFailed`); a *runtime* outage is surfaced per-sample via `WriteFailed` and the app keeps running.
 - **Minimized/tucked UI suspension** — `MainWindow` detects minimized via Win32 `GetWindowPlacement` (WinUI 3 has no managed `IsMinimized`) and tells `TelemetryService` to suspend **UI publication only** — sampling and logging keep ticking. With minimize-to-tray on, a minimize tucks the window (`SW_HIDE` — no taskbar button) into the tray, and suspension covers the tucked state as well.
+
+**The History read path (read-only):** `HistoryPage` re-reads the Mongo settings on every visit and queries the configured collection **off the UI thread** — projecting only `timestamp` + `total_power`, sorted ascending, capped at **500k docs / 60 s** — then hands the plot plain immutable `double[]` arrays (x-coordinates are `DateTime.ToOADate()` dates). A URI parse failure or unreachable server surfaces a generic "not configured / can't connect" message — never `ex.Message` — because the URI may embed credentials.
 
 ## Hardware Notes & Limitations
 
@@ -130,12 +135,16 @@ SysPwrMon/
 ├─ MainWindow.xaml(.cs)                root window; Win32 minimized detection, tray tuck
 ├─ Pages/
 │  ├─ HomePage.xaml(.cs)               live CPU + per-GPU panels
+│  ├─ HistoryPage.xaml(.cs)            ScottPlot plot of logged power + range/cost analysis
+│  ├─ ResizableHorizontalSpan.cs       selection band with grip affordance (grips only —
+│                                       hit test + gestures stay ScottPlot's)
 │  ├─ SettingsPage.xaml(.cs)           Mongo + minimize-to-tray settings (registry)
 │  └─ AboutPage.xaml(.cs)              about
 ├─ Models/
 │  ├─ TelemetrySample.cs               cross-thread DTO (record) + GpuSampleData
 │  ├─ PowerSample.cs                   Mongo document (cpu + gpus)
 │  ├─ GpuSample.cs                     Mongo per-GPU document
+│  ├─ EnergyRateTier.cs                time-of-day rate tier (record): start/end hour + $/kWh
 │  ├─ CpuTelemetry.cs                  UI-bound INPC model
 │  └─ GpuTelemetry.cs                  UI-bound INPC model
 ├─ Native/
@@ -152,6 +161,7 @@ SysPwrMon/
 │  ├─ AppSettings.cs                   the settings (record)
 │  └─ RelayCommand.cs                  ICommand relay (tray menu commands)
 ├─ Converters/                          XAML value converters (load→color, watts, MiB, percent)
+├─ Themes/                             Light/Dark theme XAML
 └─ app.manifest                        requireAdministrator (RAPL elevation)
 ```
 
@@ -162,3 +172,5 @@ SysPwrMon/
 - **Null vs. 0 is a contract.** A missing sensor is `null`, never `0`, so a reader can't mistake "no sensor" for "drawing 0 W".
 - **Window bounds are one registry value** (`x,y,w,h`) — four separate values could tear into a half-old window across a crash between writes; one atomic string can't.
 - **The registry is per the requirement** — settings live per-user in the OS, survive a reinstall, and are inspectable without digging through app data.
+- **History is a read-only, graceful-degradation consumer** — it reads the configured collection only; a missing/unreachable DB puts the page into a clear "not configured / can't connect" state (never a crash, never the URI in the message text), and the display app keeps working either way.
+- **The History fetch is capped and off-thread** — the 500k-doc / 60 s bounds are a hard cap, not courtesy: the page must stay responsive on a 1 Hz collection that spans months, and the UI thread must never block on Mongo.
