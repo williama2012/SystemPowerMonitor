@@ -297,10 +297,18 @@ public sealed partial class HistoryPage : Page
         // starts covering the full loaded range so the selection section
         // always has something to report. ScottPlot 5's LineStyle/
         // FillStyle are read-only structs — style through the subfields.
-        var span = plot.Add.InteractiveHorizontalSpan(xs[0], xs[^1]);
+        // ResizableHorizontalSpan (not the stock plottable) because the
+        // stock 2px edge lines give no visual affordance for the native
+        // 10px-radius edge hit zones — un-grabbable in practice. The
+        // subclass draws grip bars at the edges; hit test stays the
+        // vendor's. RemovePlottablesOfType below still catches it
+        // (IsAssignableFrom on the base type).
+        var span = new ResizableHorizontalSpan(xs[0], xs[^1]);
+        plot.PlottableList.Add(span);
         span.LineStyle.Color = AccentAmber;
         span.LineStyle.Width = 1.5f;
         span.FillStyle.Color = AccentAmber.WithAlpha(0.08f);
+        span.GripColor = AccentAmber;
         _span = span;
 
         // Explicit x window (the loaded range); bottom pinned at 0 —
@@ -515,7 +523,9 @@ public sealed partial class HistoryPage : Page
                 uncovered++;
                 continue;
             }
-            cost += sampleWh * tier.PricePerKwh;
+            // Wh → kWh: rates are $ PER kilowatt-hour, so charge on
+            // kilowatt-hours — raw Wh × $/kWh would be 1000× too high.
+            cost += sampleWh / 1000.0 * tier.PricePerKwh;
         }
 
         var text = $"${cost:0.00} for {wh / 1000:0.###} kWh";
