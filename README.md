@@ -4,6 +4,16 @@ A WinUI 3 desktop app that **displays and logs CPU and GPU load and power consum
 
 Built on **.NET 10** and **WinUI 3** (Windows App SDK); the CPU comes from [**LibreHardwareMonitorLib**](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) 0.9.6, and the GPUs from **NVML directly** (P/Invoke into `nvml.dll` — the same backend `nvidia-smi` uses), with LibreHardwareMonitor as the fallback. The History page renders with [**ScottPlot 5**](https://github.com/ScottPlot/ScottPlot) (pinned 5.1.59).
 
+## Screenshots
+
+**Home** — live CPU + per-GPU panels, refreshed at 1 Hz:
+
+![Home](docs/home.png)
+
+**History** — the logged `total_power` time series with visible-range / selection statistics, energy, and cost:
+
+![History](docs/history.png)
+
 ## Features
 
 - **CPU** — package power (Intel **RAPL**) + total load, via LibreHardwareMonitor.
